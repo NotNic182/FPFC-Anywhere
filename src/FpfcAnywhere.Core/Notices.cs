@@ -17,6 +17,7 @@ namespace FpfcAnywhere.Core
         WrongGameVersion,
         SettingsProblem,
         ScoreboardStopped,
+        PointsProblem,
     }
 
     public static class NoticeText
@@ -36,9 +37,11 @@ namespace FpfcAnywhere.Core
                 case OperatorNotice.NeedsFpfc:
                     return "FPFC Anywhere is off. Launch with FPFC on.";
                 case OperatorNotice.WrongGameVersion:
-                    return "FPFC Anywhere is off. It only runs on Beat Saber " + string.Join(" or ", ModeGate.SupportedVersions) + ".";
+                    return "FPFC Anywhere is off. It only runs on Beat Saber " + ModeGate.SupportedText + ".";
                 case OperatorNotice.SettingsProblem:
                     return "A setting in " + SettingsFile.FileName + " wasn't used. The log says which.";
+                case OperatorNotice.PointsProblem:
+                    return "Couldn't read the tournament points. The log says why.";
                 case OperatorNotice.ScoreboardStopped:
                     return "The scoreboard stopped working. It'll try again next song.";
                 default:

@@ -128,6 +128,7 @@ namespace FpfcAnywhere
 
             _scoreboard.Place(_settings.ScoreboardCorner, _settings.ScoreboardScale);
             _notices.AvoidBoard(_settings.ScoreboardCorner);
+            _scoreboard.ReadPointsFrom(_settings.PointsUrl);
 
             ModLog.Info("Settings " + SettingsText.Describe(_settings));
             foreach (var problem in _settingsFile.Problems)
