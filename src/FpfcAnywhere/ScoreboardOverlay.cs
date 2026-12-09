@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Linq;
 using FpfcAnywhere.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace FpfcAnywhere
 {
@@ -21,6 +23,11 @@ namespace FpfcAnywhere
         // twitching as the scores climb.
         private const string WidestScore = "8 888 888";
         private const string WidestGap = "-888 888";
+        private const string WidestPoints = "888 888 pts";
+
+        // A points list is a few lines of text. Anything this big is the wrong address.
+        private const int MostPointsBytes = 262144;
+        private const int PointsTimeoutSeconds = 5;
 
         private static readonly Color Normal = Color.white;
         private static readonly Color Plate = new Color(0f, 0f, 0f, OverlayLook.PlateOpacity);
@@ -30,6 +37,11 @@ namespace FpfcAnywhere
         private readonly ScoreboardFeed _feed = new ScoreboardFeed(new UnityScoreSource());
         private readonly Line[] _lines = Enumerable.Range(0, ScoreboardRows.MaxRows).Select(_ => new Line()).ToArray();
         private readonly GUIContent _sample = new GUIContent();
+        private readonly PointsFeed _points = new PointsFeed();
+        private PointsPlace _pointsPlace = PointsPlace.Off;
+        private string _pointsTarget = string.Empty;
+        private UnityWebRequest? _pointsRequest;
+        private bool _showPoints;
         private NoticeOverlay _notices = null!;
         private GUIStyle? _nameStyle;
         private GUIStyle? _numberStyle;
@@ -59,6 +71,28 @@ namespace FpfcAnywhere
             _laidOut = false;
         }
 
+        /// <summary>
+        /// Where tournament points are read from, straight from the settings. Empty turns them off,
+        /// and then the board looks exactly as it does without them.
+        /// </summary>
+        public void ReadPointsFrom(string setting)
+        {
+            var (place, target) = PointsAddress.Resolve(setting);
+            if (place == _pointsPlace && target == _pointsTarget)
+            {
+                return;
+            }
+
+            DropPointsRequest();
+            _pointsPlace = place;
+            _pointsTarget = target;
+            _points.Clear();
+            _feed.UsePoints(_points.Table);
+            ModLog.Info(PointsAreOn ? "Tournament points on" : "Tournament points off");
+        }
+
+        private bool PointsAreOn => _pointsPlace == PointsPlace.Web || _pointsPlace == PointsPlace.File;
+
         private void Awake()
         {
             useGUILayout = false;
@@ -77,6 +111,7 @@ namespace FpfcAnywhere
 
         private void OnDisable()
         {
+            DropPointsRequest();
             _feed.Reset();
             _lineCount = 0;
 
@@ -88,6 +123,8 @@ namespace FpfcAnywhere
 
         private void Update()
         {
+            TickPoints();
+
             try
             {
                 if (_feed.Tick(Time.unscaledDeltaTime))
@@ -108,6 +145,130 @@ namespace FpfcAnywhere
             }
         }
 
+        // Asks for the points every few seconds while a match is on. The answer arrives over later
+        // frames, so nothing here waits on the network, and a failure only ever costs the points
+        // column: the scores carry on, and the points already showing stay up.
+        private void TickPoints()
+        {
+            if (!PointsAreOn)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_pointsRequest != null)
+                {
+                    if (!_pointsRequest.isDone)
+                    {
+                        return;
+                    }
+
+                    var request = _pointsRequest;
+                    _pointsRequest = null;
+                    try
+                    {
+                        if (request.result != UnityWebRequest.Result.Success)
+                        {
+                            PointsFailed(string.IsNullOrEmpty(request.error) ? "no answer" : request.error);
+                        }
+                        else if (request.downloadedBytes > MostPointsBytes)
+                        {
+                            PointsFailed("the list is far too big to be a points list");
+                        }
+                        else
+                        {
+                            TakePoints(request.downloadHandler.text);
+                        }
+                    }
+                    finally
+                    {
+                        request.Dispose();
+                    }
+
+                    return;
+                }
+
+                if (!_points.ShouldFetch(Time.unscaledTime, busy: false))
+                {
+                    return;
+                }
+
+                if (_pointsPlace == PointsPlace.File)
+                {
+                    var file = new FileInfo(_pointsTarget);
+                    if (!file.Exists)
+                    {
+                        PointsFailed("the points file isn't there");
+                    }
+                    else if (file.Length > MostPointsBytes)
+                    {
+                        PointsFailed("the file is far too big to be a points list");
+                    }
+                    else
+                    {
+                        TakePoints(File.ReadAllText(_pointsTarget));
+                    }
+
+                    return;
+                }
+
+                _pointsRequest = UnityWebRequest.Get(_pointsTarget);
+                _pointsRequest.timeout = PointsTimeoutSeconds;
+                _pointsRequest.SendWebRequest();
+            }
+            catch (Exception exception)
+            {
+                DropPointsRequest();
+                PointsFailed(exception.Message);
+            }
+        }
+
+        private void TakePoints(string text)
+        {
+            if (PointsTable.LooksLikeAPage(text))
+            {
+                PointsFailed("the address gave back a web page, not a list. A Google Sheet has to be shared with Anyone with the link");
+                return;
+            }
+
+            if (_points.Accept(text))
+            {
+                _feed.UsePoints(_points.Table);
+                ModLog.Info($"Tournament points for {_points.Table.Count} names");
+            }
+        }
+
+        // Once per run of failures, or a dropped connection would fill the log and the screen.
+        private void PointsFailed(string reason)
+        {
+            if (_points.Fail())
+            {
+                ModLog.Info("Couldn't read the tournament points: " + reason);
+                _notices.Show(OperatorNotice.PointsProblem);
+            }
+        }
+
+        private void DropPointsRequest()
+        {
+            if (_pointsRequest == null)
+            {
+                return;
+            }
+
+            try
+            {
+                _pointsRequest.Abort();
+                _pointsRequest.Dispose();
+            }
+            catch (Exception)
+            {
+                // Nothing to do: the request is being thrown away either way.
+            }
+
+            _pointsRequest = null;
+        }
+
         private void Rebuild()
         {
             var rows = _feed.Rows;
@@ -118,6 +279,7 @@ namespace FpfcAnywhere
                 _laidOut = false;
             }
 
+            var showPoints = false;
             for (var index = 0; index < rows.Count; index++)
             {
                 var row = rows[index];
@@ -128,6 +290,15 @@ namespace FpfcAnywhere
                     line.Name.text = row.Name;
                     _laidOut = false;
                 }
+
+                // Points change a few times a night, so a fresh layout each time costs nothing.
+                if (line.Points.text != row.Points)
+                {
+                    line.Points.text = row.Points;
+                    _laidOut = false;
+                }
+
+                showPoints |= row.Points.Length > 0;
 
                 line.Rank.text = row.Rank;
                 line.Score.text = row.Score;
@@ -143,6 +314,13 @@ namespace FpfcAnywhere
             }
 
             _lines[0].IsLeader = rows.Count > 0 && rows[0].IsLeader;
+
+            // The column only exists while someone on the board has points.
+            if (showPoints != _showPoints)
+            {
+                _showPoints = showPoints;
+                _laidOut = false;
+            }
         }
 
         private void OnGUI()
@@ -198,6 +376,12 @@ namespace FpfcAnywhere
                     GUI.color = Dimmed;
                     GUI.Label(line.GapArea, line.Gap, _numberStyle!);
                 }
+
+                if (_showPoints && line.Points.text.Length > 0)
+                {
+                    GUI.color = line.TextColor;
+                    GUI.Label(line.PointsArea, line.Points, _numberStyle!);
+                }
             }
 
             GUI.color = previous;
@@ -230,7 +414,8 @@ namespace FpfcAnywhere
 
             // The margin comes from the window, not the board, so a bigger board doesn't creep inwards.
             var margin = NoticeLayout.Margin(ScoreboardLayout.FontSize(_windowHeight));
-            var otherColumns = (padding * 2f) + rankWidth + scoreWidth + gapWidth + (columnGap * 3f);
+            var pointsWidth = _showPoints ? WidthOf(ScoreboardLayout.Sample(WidestPoints, _lines.Take(_lineCount).Select(line => line.Points.text)), _numberStyle!) : 0f;
+            var otherColumns = (padding * 2f) + rankWidth + scoreWidth + gapWidth + (columnGap * 3f) + (_showPoints ? pointsWidth + columnGap : 0f);
             var nameWidth = ScoreboardLayout.NameWidth(widestName, _windowWidth, fontSize, otherColumns, margin);
             var plateWidth = otherColumns + nameWidth;
             var plateHeight = (rowHeight * _lineCount) + (padding * 2f);
@@ -242,6 +427,7 @@ namespace FpfcAnywhere
             var nameLeft = rankLeft + rankWidth + columnGap;
             var scoreLeft = nameLeft + nameWidth + columnGap;
             var gapLeft = scoreLeft + scoreWidth + columnGap;
+            var pointsLeft = gapLeft + gapWidth + columnGap;
 
             for (var index = 0; index < _lineCount; index++)
             {
@@ -251,6 +437,7 @@ namespace FpfcAnywhere
                 line.NameArea = new Rect(nameLeft, top, nameWidth, rowHeight);
                 line.ScoreArea = new Rect(scoreLeft, top, scoreWidth, rowHeight);
                 line.GapArea = new Rect(gapLeft, top, gapWidth, rowHeight);
+                line.PointsArea = new Rect(pointsLeft, top, pointsWidth, rowHeight);
             }
         }
 
@@ -299,6 +486,8 @@ namespace FpfcAnywhere
             public readonly GUIContent Name = new GUIContent();
             public readonly GUIContent Score = new GUIContent();
             public readonly GUIContent Gap = new GUIContent();
+            public readonly GUIContent Points = new GUIContent();
+            public Rect PointsArea;
             public Rect RankArea;
             public Rect NameArea;
             public Rect ScoreArea;

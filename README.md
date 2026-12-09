@@ -1,6 +1,6 @@
 # FPFC Anywhere
 
-Free cam for Beat Saber 1.46.0 on PC (1.45.3 works too). Normally FPFC drops you in the floor and stops working when a song starts. This keeps it working the whole song, including when you're spectating in multiplayer.
+Free cam for Beat Saber 1.47.0 on PC (1.46.0 and 1.45.3 work too). Normally FPFC drops you in the floor and stops working when a song starts. This keeps it working the whole song, including when you're spectating in multiplayer.
 
 It only changes your desktop view, so nobody else in the lobby needs it. The game's own view isn't drawn while the free cam is on, so fps is about the same as vanilla, and there are settings to push it a lot higher.
 
@@ -9,9 +9,9 @@ It only changes your desktop view, so nobody else in the lobby needs it. The gam
 
 ## Install
 
-Needs Beat Saber 1.46.0 or 1.45.3. Steam, Meta and BSManager copies all work.
+Needs Beat Saber 1.47.0, 1.46.0 or 1.45.3. Steam, Meta and BSManager copies all work.
 
-Grab the zip from releases, right-click it and pick Extract All, then run `Install.cmd` from the new folder. It finds your game by itself. If you've got more than one copy it lists them by name and version, so renamed BSManager copies are easy to spot, and you type the number of the one you want. Then launch that copy with FPFC on, it tells you how. `Uninstall.cmd` takes it back out.
+Grab the zip from releases, right-click it and pick Extract All, then run `Install.cmd` from the new folder. It finds your game by itself. If you've got more than one copy it lists them by name and version, so renamed BSManager copies are easy to spot, and you type the number of the one you want. If you've installed it before, it goes back into the same copy without asking, or into your new BSManager instance if you've downloaded one for a newer game version. Then launch that copy with FPFC on, it tells you how. `Uninstall.cmd` takes it back out.
 
 A game update takes the mod back out, so just run `Install.cmd` again after one.
 
@@ -34,6 +34,18 @@ Hit Esc while spectating and it takes you to the menu. Aim with the mouse, left 
 In multiplayer there's a live scoreboard in the top left with everyone's name and score, plus how far behind first place they are. An F means they failed. Other players never see it, but it'll be on stream if you're capturing the game window.
 
 If it's in the way of your webcam or an overlay, `scoreboard_corner` in the settings file moves it to another corner and `scoreboard_scale` makes it bigger or smaller.
+
+## Tournament points
+
+If you run tournaments you can show each player's overall points next to their song score. It's off unless you set it up.
+
+1. Make a Google Sheet with player names in column A and points in column B. The names have to match the in-game names, capitals don't matter.
+2. Click Share and set it to "Anyone with the link".
+3. Copy the link from the address bar and paste it after `points_url =` in `UserData/FpfcAnywhere.ini`.
+
+Whoever keeps score just edits the sheet and the board picks it up during the next multiplayer song. You can keep one row per player, or add a new row every round and it adds them up. `15000`, `15,000` and `15k` all work.
+
+The mod only reads that one link, and only while a multiplayer song is on. Nothing gets sent to the other players. Leave `points_url` empty and the points column is gone. Any https link that returns `name,points` lines works too, or a file on your PC.
 
 ## Settings
 

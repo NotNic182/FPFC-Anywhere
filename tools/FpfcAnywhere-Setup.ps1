@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs or removes FPFC Anywhere in a copy of Beat Saber 1.46.0 or 1.45.3.
+Installs or removes FPFC Anywhere in a copy of Beat Saber 1.47.0, 1.46.0 or 1.45.3.
 
 .DESCRIPTION
 Unity builds list their assemblies and startup methods in two JSON files. This script adds one
@@ -45,8 +45,8 @@ if (-not $DllPath) {
 }
 
 $AssemblyFile = 'FpfcAnywhere.dll'
-$SupportedVersions = @('1.46.0', '1.45.3')
-$SupportedText = $SupportedVersions -join ' or '
+$SupportedVersions = @('1.47.0', '1.46.0', '1.45.3')
+$SupportedText = ($SupportedVersions[0..($SupportedVersions.Count - 2)] -join ', ') + ' or ' + $SupportedVersions[-1]
 $UserAssemblyType = 16
 $InitEntry = '{"assemblyName":"FpfcAnywhere","nameSpace":"FpfcAnywhere","className":"Bootstrap","methodName":"Init","loadTypes":1,"isUnityClass":false}'
 
@@ -169,7 +169,7 @@ function Test-SupportedVersion([string]$Version) {
 }
 
 # The game keeps its real version in its own data, which every update rewrites. BeatSaberVersion.txt
-# can lag behind: right after the 1.46.0 update it still said 1.45.3. So the data wins, and the text
+# can lag behind: after the 1.47.0 update Steam still said 1.45.3. So the data wins, and the text
 # file is only a fallback.
 function Get-GameVersion([string]$Folder) {
     try {
@@ -313,6 +313,17 @@ function Get-MetaFolders {
     return @($MetaLibraries -split ';' | Where-Object { $_ } | ForEach-Object { "$($_.TrimEnd('\'))\Software\hyperbolic-magnetism-beat-saber" })
 }
 
+# A game update replaces the game's lists and leaves the mod's file behind, so the file alone
+# doesn't mean the mod still loads.
+function Test-ModListed([string]$Folder) {
+    try {
+        return (Read-Text "$Folder\Beat Saber_Data\ScriptingAssemblies.json").Contains("`"$AssemblyFile`"")
+    }
+    catch {
+        return $false
+    }
+}
+
 function Find-Copies {
     $places = @()
     foreach ($folder in @(Get-BsManagerFolders)) { $places += , @('BSManager', $folder) }
@@ -343,6 +354,7 @@ function Find-Copies {
             OtherVersion = [bool]($version -and -not (Test-SupportedVersion $version))
             Problem = (Get-GameProblem $folder)
             HasMod = [IO.File]::Exists("$folder\Beat Saber_Data\Managed\$AssemblyFile")
+            Listed = (Test-ModListed $folder)
         }
     }
 }
@@ -381,7 +393,7 @@ function Get-CopyLabel($Copy) {
     }
 
     if ($Copy.HasMod -and -not $Uninstall) {
-        $label += ', already has the mod'
+        $label += if ($Copy.Listed) { ', already has the mod' } else { ', a game update took the mod out' }
     }
 
     return $label
@@ -423,6 +435,119 @@ function Read-CopyChoice($Copies) {
     }
 }
 
+# Remembers which copy got the mod last, so the next install goes straight back to it.
+function Get-MemoryFile {
+    if (-not $env:APPDATA) {
+        return $null
+    }
+
+    return "$env:APPDATA\FpfcAnywhere\last-install.txt"
+}
+
+function Read-LastInstall {
+    try {
+        $file = Get-MemoryFile
+        if ($file -and [IO.File]::Exists($file)) {
+            return [IO.Path]::GetFullPath((Read-Text $file).Trim()).TrimEnd('\')
+        }
+    }
+    catch {
+    }
+
+    return $null
+}
+
+# Remembering is a convenience, so it never gets to fail an install.
+function Save-LastInstall([string]$Folder) {
+    try {
+        $file = Get-MemoryFile
+        if ($file) {
+            [void][IO.Directory]::CreateDirectory((Split-Path $file))
+            Write-Text $file ([IO.Path]::GetFullPath($Folder).TrimEnd('\'))
+        }
+    }
+    catch {
+    }
+}
+
+function Clear-LastInstall([string]$Folder) {
+    try {
+        if ((Read-LastInstall) -ieq [IO.Path]::GetFullPath($Folder).TrimEnd('\')) {
+            [IO.File]::Delete((Get-MemoryFile))
+        }
+    }
+    catch {
+    }
+}
+
+# 1.46.0_34060 against 1.47.0_38915. A copy that doesn't say its version counts as the oldest.
+function Get-VersionNumber($Copy) {
+    try {
+        if ($Copy.Version) {
+            return [version](Get-ShortVersion $Copy.Version)
+        }
+    }
+    catch {
+    }
+
+    return [version]'0.0'
+}
+
+# Someone who has installed before isn't asked again. The copy used last time wins, and without a
+# record of that, a single copy that still has the mod's file in it is the one.
+function Find-EarlierInstall($Copies) {
+    $last = Read-LastInstall
+    $earlier = $null
+    $why = $null
+    if ($last) {
+        $same = @($Copies | Where-Object { $_.Folder -ieq $last })
+        if ($same.Count -eq 1) {
+            $earlier = $same[0]
+            $why = 'Using the same copy as last time'
+        }
+    }
+
+    if (-not $earlier) {
+        $modded = @($Copies | Where-Object { $_.HasMod })
+        if ($modded.Count -eq 1) {
+            $earlier = $modded[0]
+            $why = 'Found your earlier install'
+        }
+    }
+
+    # BSManager people don't update a copy, they download a new one for the new game version. So
+    # when the mod was last in a BSManager copy, one newer BSManager copy is where it belongs now.
+    # Store installs update in place, so for those the same folder is still the right one.
+    $habit = if ($earlier) { $earlier.Kind } elseif ($last) { Get-CopyKind $last } else { $null }
+    if ($habit -eq 'BSManager') {
+        $candidates = @($Copies | Where-Object { $_.Kind -eq 'BSManager' })
+        if ($earlier) {
+            $floor = Get-VersionNumber $earlier
+            $candidates = @($candidates | Where-Object { (Get-VersionNumber $_) -gt $floor })
+        }
+
+        if ($candidates.Count -gt 0) {
+            $top = @($candidates | ForEach-Object { Get-VersionNumber $_ } | Sort-Object -Descending)[0]
+            $newest = @($candidates | Where-Object { (Get-VersionNumber $_) -eq $top })
+            if ($newest.Count -gt 1) {
+                return $null
+            }
+
+            if ($earlier) {
+                return @{ Copy = $newest[0]; Why = 'Found a newer copy than your earlier install'; Note = "The mod also stays in BSManager `"$($earlier.Name)`"." }
+            }
+
+            return @{ Copy = $newest[0]; Why = 'Found your BSManager copy' }
+        }
+    }
+
+    if ($earlier) {
+        return @{ Copy = $earlier; Why = $why }
+    }
+
+    return $null
+}
+
 function Find-GameFolder {
     if ($GameDir) {
         $folder = ConvertTo-GameFolder $GameDir
@@ -452,6 +577,18 @@ function Find-GameFolder {
     if ($usable.Count -eq 1) {
         Write-Host "Found $(Get-CopyLabel $usable[0]) in $($usable[0].Folder)"
         return $usable[0].Folder
+    }
+
+    $earlier = if (-not $Uninstall -and $usable.Count -gt 1) { Find-EarlierInstall $usable } else { $null }
+    if ($earlier) {
+        Write-Host "$($earlier.Why): $(Get-CopyLabel $earlier.Copy)"
+        Write-Host "  $($earlier.Copy.Folder)"
+        if ($earlier.Note) {
+            Write-Host $earlier.Note
+        }
+
+        Write-Host 'To use a different copy, drag its game folder onto Install.cmd.'
+        return $earlier.Copy.Folder
     }
 
     if ($usable.Count -gt 1) {
@@ -537,6 +674,7 @@ try {
     if ($Uninstall) {
         $hasMod = Test-Path -LiteralPath $installedDll
         if (-not $hasMod -and $newAssemblies -ceq $assemblies -and $newInit -ceq $init) {
+            Clear-LastInstall $GameDir
             Write-Host "FPFC Anywhere isn't installed in $GameDir"
             return
         }
@@ -548,6 +686,7 @@ try {
             Remove-Item -LiteralPath $installedDll -Force
         }
 
+        Clear-LastInstall $GameDir
         Write-Host "FPFC Anywhere removed from $GameDir"
         return
     }
@@ -563,6 +702,7 @@ try {
     Write-Text $assembliesPath $newAssemblies
     Write-Text $initPath $newInit
 
+    Save-LastInstall $GameDir
     Write-Host "FPFC Anywhere installed in $GameDir"
     if (-not (Get-GameVersion $GameDir)) {
         Write-Host "Couldn't tell which version this copy is. The mod switches itself off on anything but $SupportedText."

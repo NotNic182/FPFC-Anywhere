@@ -11,6 +11,8 @@ namespace FpfcAnywhere.Core
     /// </summary>
     public static class SettingsText
     {
+        private const string PointsName = "points_url";
+
         private static readonly Setting[] Settings =
         {
             Setting.Between("look_speed", 0.01f, 1f, settings => settings.LookSensitivity, (settings, value) => settings.LookSensitivity = value),
@@ -59,6 +61,10 @@ namespace FpfcAnywhere.Core
             "# How big the scoreboard is. 1 is normal. 0.5 to 2.",
             "scoreboard_scale = 1",
             string.Empty,
+            "# Tournament points next to each player's score. Paste the link of a Google Sheet that's",
+            "# shared with Anyone with the link, names in column A and points in column B. Empty is off.",
+            "points_url =",
+            string.Empty,
             "# Draws the game at this fraction of the window size while the free cam is on. 1 is the",
             "# window's own size, and a big fps win if your VR resolution scale is higher. 0 keeps the",
             "# game's setting. 0, or 0.5 to 2.",
@@ -90,11 +96,18 @@ namespace FpfcAnywhere.Core
                 setting.Write(settings, setting.Read(defaults));
             }
 
+            settings.PointsUrl = defaults.PointsUrl;
+
             var problems = new List<string>();
             var lines = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
             for (var index = 0; index < lines.Length; index++)
             {
-                var problem = ApplyLine(WithoutNote(lines[index]), settings, defaults);
+                var problem = TryApplyPointsLine(lines[index], settings, out var wasPoints);
+                if (!wasPoints)
+                {
+                    problem = ApplyLine(WithoutNote(lines[index]), settings, defaults);
+                }
+
                 if (problem != null)
                 {
                     problems.Add($"line {index + 1}: {problem}");
@@ -112,7 +125,32 @@ namespace FpfcAnywhere.Core
                 parts.Add(setting.Name + "=" + setting.Show(setting.Read(settings)));
             }
 
+            // Only whether it's on. The address can carry a key, and logs get shared.
+            parts.Add("points=" + (PointsAddress.Resolve(settings.PointsUrl).Place == PointsPlace.Off ? "off" : "on"));
             return string.Join(" ", parts);
+        }
+
+        // A web address is kept whole, because the part after a # in a Google Sheets link says which tab.
+        private static string? TryApplyPointsLine(string raw, FlightSettings settings, out bool wasPoints)
+        {
+            wasPoints = false;
+            var line = raw.Trim();
+            var equals = line.IndexOf('=');
+            if (equals < 0 || !string.Equals(line.Substring(0, equals).Trim(), PointsName, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            wasPoints = true;
+            var value = line.Substring(equals + 1).Trim();
+            if (PointsAddress.Resolve(value).Place == PointsPlace.Invalid)
+            {
+                settings.PointsUrl = string.Empty;
+                return PointsName + " has to be a web address starting with https:// or the full path of a file on this PC, so tournament points are off";
+            }
+
+            settings.PointsUrl = value;
+            return null;
         }
 
         private static string? ApplyLine(string line, FlightSettings settings, FlightSettings defaults)

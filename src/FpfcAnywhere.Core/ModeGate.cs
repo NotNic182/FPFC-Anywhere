@@ -15,13 +15,19 @@ namespace FpfcAnywhere.Core
     public static class ModeGate
     {
         /// <summary>The newest version the safety checks were repeated on.</summary>
-        public const string SupportedVersion = "1.46.0";
+        public const string SupportedVersion = "1.47.0";
 
         /// <summary>
-        /// Every version the checks were done on. 1.46.0 left the code this mod reads untouched, so
-        /// one build covers both.
+        /// Every version the checks were done on. 1.46.0 and 1.47.0 left the code this mod reads
+        /// untouched, so one build covers all three.
         /// </summary>
-        public static readonly string[] SupportedVersions = { SupportedVersion, "1.45.3" };
+        public static readonly string[] SupportedVersions = { SupportedVersion, "1.46.0", "1.45.3" };
+
+        /// <summary>The versions as a person would say them: "1.47.0, 1.46.0 or 1.45.3".</summary>
+        public static string SupportedText =>
+            SupportedVersions.Length == 1
+                ? SupportedVersions[0]
+                : string.Join(", ", SupportedVersions.Take(SupportedVersions.Length - 1)) + " or " + SupportedVersions[SupportedVersions.Length - 1];
 
         private static readonly string[] FpfcArguments = { "fpfc", "-fpfc" };
 

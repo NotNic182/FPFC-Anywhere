@@ -48,8 +48,9 @@ namespace FpfcAnywhere.Core
     /// <summary>One line of the board, ready to draw.</summary>
     public sealed class ScoreboardRow
     {
-        public ScoreboardRow(string rank, string name, string score, string gap, bool isLeader, bool isFailed)
+        public ScoreboardRow(string rank, string name, string score, string gap, bool isLeader, bool isFailed, string points = "")
         {
+            Points = points;
             Rank = rank;
             Name = name;
             Score = score;
@@ -65,6 +66,9 @@ namespace FpfcAnywhere.Core
         public string Score { get; }
 
         public string Gap { get; }
+
+        /// <summary>Tournament points, when a moderator has given this player any. Empty otherwise.</summary>
+        public string Points { get; }
 
         public bool IsLeader { get; }
 
@@ -85,7 +89,10 @@ namespace FpfcAnywhere.Core
         // One ellipsis character: tighter than three periods, so a cut name keeps two more letters.
         private const string CutMark = "\u2026";
         private const string FailedText = "F";
-        private const string NoName = "?";
+        internal const string NoName = "?";
+
+        // Song scores and tournament points are both big numbers, so the points say what they are.
+        private const string PointsSuffix = " pts";
 
         // Real languages put up to about three marks on one letter. Glitch text stacks dozens, which
         // would draw over the rows above and below.
@@ -93,7 +100,10 @@ namespace FpfcAnywhere.Core
 
         private static readonly NumberFormatInfo GameNumbers = new NumberFormatInfo { NumberGroupSeparator = " " };
 
-        public static IReadOnlyList<ScoreboardRow> From(IReadOnlyList<PlayerScore> players)
+        public static IReadOnlyList<ScoreboardRow> From(IReadOnlyList<PlayerScore> players) => From(players, PointsTable.Empty);
+
+        /// <summary>The same rows with each player's tournament points beside them. Points never change the order.</summary>
+        public static IReadOnlyList<ScoreboardRow> From(IReadOnlyList<PlayerScore> players, PointsTable points)
         {
             var rows = new List<ScoreboardRow>(Math.Min(players.Count, MaxRows));
             var hasLeader = players.Count > 0 && !players[0].Failed && players[0].Score > 0;
@@ -109,7 +119,8 @@ namespace FpfcAnywhere.Core
                     player.Failed ? FailedText : Number(player.Score),
                     behind > 0 ? "-" + Number(behind) : string.Empty,
                     hasLeader && index == 0,
-                    player.Failed));
+                    player.Failed,
+                    points.TryGet(player.Name, out var total) ? Number(total) + PointsSuffix : string.Empty));
             }
 
             return rows;
@@ -121,7 +132,7 @@ namespace FpfcAnywhere.Core
         // Names arrive from other players. What the game's font can't draw would show as a box on
         // stream, and invisible characters could make a name look empty, so both are left out. Any
         // kind of space or line break becomes one plain space.
-        private static string CleanName(string? name)
+        internal static string CleanName(string? name)
         {
             if (name == null)
             {
@@ -225,6 +236,8 @@ namespace FpfcAnywhere.Core
         private float _untilNextRead;
         private bool _stopped;
         private Exception? _failure;
+        private PointsTable _points = PointsTable.Empty;
+        private bool _pointsChanged;
 
         public ScoreboardFeed(IScoreSource source)
         {
@@ -267,15 +280,23 @@ namespace FpfcAnywhere.Core
                 _latest.Clear();
             }
 
-            if (_latest.SequenceEqual(_shown))
+            if (_latest.SequenceEqual(_shown) && !_pointsChanged)
             {
                 return false;
             }
 
+            _pointsChanged = false;
             _shown.Clear();
             _shown.AddRange(_latest);
-            Rows = ScoreboardRows.From(_shown);
+            Rows = ScoreboardRows.From(_shown, _points);
             return true;
+        }
+
+        /// <summary>Tournament points to show beside the scores. They stay for the next song too.</summary>
+        public void UsePoints(PointsTable points)
+        {
+            _points = points;
+            _pointsChanged = true;
         }
 
         /// <summary>Hands over a failure once, so it gets logged once.</summary>
