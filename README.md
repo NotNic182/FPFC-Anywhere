@@ -11,7 +11,7 @@ It only changes your desktop view, so nobody else in the lobby needs it. The gam
 
 Needs Beat Saber 1.47.0, 1.46.0 or 1.45.3. Steam, Meta and BSManager copies all work.
 
-Grab the zip from releases, right-click it and pick Extract All, then run `Install.cmd` from the new folder. It finds your game by itself. If you've got more than one copy it lists them by name and version, so renamed BSManager copies are easy to spot, and you type the number of the one you want. If you've installed it before, it goes back into the same copy without asking, or into your new BSManager instance if you've downloaded one for a newer game version. Then launch that copy with FPFC on, it tells you how. `Uninstall.cmd` takes it back out.
+Grab the zip from releases, right-click it and pick Extract All, then run `Install.cmd` from the new folder. It finds your game by itself. If you've got more than one copy it lists them by name and version, so renamed BSManager copies are easy to spot, and you type the number of the one you want. If you've installed it before, it goes back into the same copy without asking, or into your new BSManager instance if you've downloaded one for a newer game version, and your settings come along. Then launch that copy with FPFC on, it tells you how. `Uninstall.cmd` takes it back out.
 
 A game update takes the mod back out, so just run `Install.cmd` again after one.
 
@@ -42,6 +42,8 @@ If you run tournaments you can show each player's overall points next to their s
 1. Make a Google Sheet with player names in column A and points in column B. The names have to match the in-game names, capitals don't matter.
 2. Click Share and set it to "Anyone with the link".
 3. Copy the link from the address bar and paste it after `points_url =` in `UserData/FpfcAnywhere.ini`.
+
+Setting it up for someone else? Save the link in a text file called `points-link.txt` next to `Install.cmd` before you send them the folder. `Install.cmd` fills it in for them, so they never have to open the settings file.
 
 Whoever keeps score just edits the sheet and the board picks it up during the next multiplayer song. You can keep one row per player, or add a new row every round and it adds them up. `15000`, `15,000` and `15k` all work.
 
