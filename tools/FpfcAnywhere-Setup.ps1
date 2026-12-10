@@ -26,6 +26,10 @@ Where Steam is. Defaults to what Windows says.
 
 .PARAMETER MetaLibraries
 Meta library folders, separated by semicolons. Defaults to what Windows says.
+
+.PARAMETER PointsLinkFile
+A text file holding the tournament points link, which goes into the copy's settings so nobody has
+to type it in. Defaults to points-link.txt beside this script, and it's fine for that to be missing.
 #>
 [CmdletBinding()]
 param(
@@ -34,7 +38,8 @@ param(
     [switch]$Uninstall,
     [switch]$AllowStoreInstall,
     [string]$SteamRoot,
-    [string]$MetaLibraries
+    [string]$MetaLibraries,
+    [string]$PointsLinkFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +47,10 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell leaves $PSScriptRoot empty in the param block of an advanced script.
 if (-not $DllPath) {
     $DllPath = Join-Path $PSScriptRoot 'FpfcAnywhere.dll'
+}
+
+if (-not $PointsLinkFile) {
+    $PointsLinkFile = Join-Path $PSScriptRoot 'points-link.txt'
 }
 
 $AssemblyFile = 'FpfcAnywhere.dll'
@@ -481,6 +490,111 @@ function Clear-LastInstall([string]$Folder) {
 }
 
 # 1.46.0_34060 against 1.47.0_38915. A copy that doesn't say its version counts as the oldest.
+function Get-SettingsFile([string]$Folder) {
+    return Join-Path $Folder 'UserData\FpfcAnywhere.ini'
+}
+
+function Get-FolderLabel([string]$Folder) {
+    switch (Get-CopyKind $Folder) {
+        'BSManager' { return "BSManager `"$(Split-Path $Folder -Leaf)`"" }
+        'Steam' { return 'your Steam copy' }
+        'Meta' { return 'your Meta copy' }
+    }
+
+    return $Folder
+}
+
+# A new copy starts with no settings, so the ones from the copy the mod was in before come along.
+# Like remembering the copy, this is a convenience and never gets to fail an install.
+function Copy-EarlierSettings([string]$Folder, [string]$From) {
+    try {
+        if (-not $From -or [IO.Path]::GetFullPath($From).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Folder).TrimEnd('\')) {
+            return
+        }
+
+        $source = Get-SettingsFile $From
+        $target = Get-SettingsFile $Folder
+        if (-not [IO.File]::Exists($source) -or [IO.File]::Exists($target)) {
+            return
+        }
+
+        [void][IO.Directory]::CreateDirectory((Split-Path $target))
+        [IO.File]::Copy($source, $target)
+        Write-Host "Brought your settings over from $(Get-FolderLabel $From)."
+    }
+    catch {
+    }
+}
+
+# Whoever sends this folder to someone else can put the points link in points-link.txt, so the
+# person installing never has to open a settings file. Returns nothing when there's no such file
+# and an empty text when the file has no link the mod could use.
+function Read-PointsLink {
+    if (-not [IO.File]::Exists($PointsLinkFile)) {
+        return $null
+    }
+
+    foreach ($line in ((Read-Text $PointsLinkFile) -split "`r?`n")) {
+        $link = $line.Trim()
+        if ($link -and -not $link.StartsWith('#')) {
+            if ($link -match '^https://\S' -or $link -match '^([A-Za-z]:\\|\\\\)') {
+                return $link
+            }
+
+            return ''
+        }
+    }
+
+    return ''
+}
+
+function Set-PointsLink([string]$Folder, [string]$Link) {
+    $file = Get-SettingsFile $Folder
+    $line = "points_url = $Link"
+    if (-not [IO.File]::Exists($file)) {
+        [void][IO.Directory]::CreateDirectory((Split-Path $file))
+        Write-Text $file "# The installer put the tournament points link here. Every other setting is at its default.`r`n$line`r`n"
+        return
+    }
+
+    $text = Read-Text $file
+    $existing = New-Object Text.RegularExpressions.Regex('^[ \t]*points_url[ \t]*=[^\r\n]*', 'IgnoreCase, Multiline')
+    if ($existing.IsMatch($text)) {
+        # A dollar sign means something in a replacement, and a link is allowed to have one.
+        $new = $existing.Replace($text, $line.Replace('$', '$$'))
+    }
+    else {
+        $break = if ($text.Contains("`n") -and -not $text.Contains("`r`n")) { "`n" } else { "`r`n" }
+        $gap = if ($text.Length -eq 0 -or $text.EndsWith("`n")) { '' } else { $break }
+        $new = $text + $gap + $line + $break
+    }
+
+    if ($new -cne $text) {
+        Write-Text $file $new
+    }
+}
+
+function Set-TournamentPoints([string]$Folder) {
+    try {
+        $link = Read-PointsLink
+        if ($null -eq $link) {
+            return
+        }
+
+        if (-not $link) {
+            Write-Host "points-link.txt doesn't have a usable link in it, so tournament points were left as they were." -ForegroundColor Yellow
+            return
+        }
+
+        Set-PointsLink $Folder $link
+        Write-Host 'Tournament points are set up.'
+    }
+    catch {
+        Write-Host "Couldn't save the tournament points link. The mod is installed, but points won't show until this is sorted out." -ForegroundColor Yellow
+        Write-Host $_.Exception.Message
+    }
+}
+
 function Get-VersionNumber($Copy) {
     try {
         if ($Copy.Version) {
@@ -534,7 +648,7 @@ function Find-EarlierInstall($Copies) {
             }
 
             if ($earlier) {
-                return @{ Copy = $newest[0]; Why = 'Found a newer copy than your earlier install'; Note = "The mod also stays in BSManager `"$($earlier.Name)`"." }
+                return @{ Copy = $newest[0]; Why = 'Found a newer copy than your earlier install'; Note = "The mod also stays in BSManager `"$($earlier.Name)`"."; From = $earlier.Folder }
             }
 
             return @{ Copy = $newest[0]; Why = 'Found your BSManager copy' }
@@ -588,6 +702,7 @@ function Find-GameFolder {
         }
 
         Write-Host 'To use a different copy, drag its game folder onto Install.cmd.'
+        $script:SettingsFrom = $earlier.From
         return $earlier.Copy.Folder
     }
 
@@ -702,11 +817,15 @@ try {
     Write-Text $assembliesPath $newAssemblies
     Write-Text $initPath $newInit
 
+    $settingsFrom = if ($script:SettingsFrom) { $script:SettingsFrom } else { Read-LastInstall }
     Save-LastInstall $GameDir
     Write-Host "FPFC Anywhere installed in $GameDir"
     if (-not (Get-GameVersion $GameDir)) {
         Write-Host "Couldn't tell which version this copy is. The mod switches itself off on anything but $SupportedText."
     }
+
+    Copy-EarlierSettings $GameDir $settingsFrom
+    Set-TournamentPoints $GameDir
 
     Write-LaunchSteps $GameDir
     if (Test-StoreFolder $GameDir) {
